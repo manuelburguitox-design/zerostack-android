@@ -1,0 +1,55 @@
+diff -ruN reqwest-orig/Cargo.toml reqwest-patched/Cargo.toml
+--- reqwest-orig/Cargo.toml
++++ reqwest-patched/Cargo.toml
+@@ -500,6 +500,9 @@
+ version = "0.13"
+ package = "zstd"
+ 
++[target.'cfg(target_os = "android")'.dependencies.webpki-root-certs]
++version = "1.0"
++
+ [lints.rust.unexpected_cfgs]
+ level = "warn"
+ priority = 0
+diff -ruN reqwest-orig/src/async_impl/client.rs reqwest-patched/src/async_impl/client.rs
+--- reqwest-orig/src/async_impl/client.rs
++++ reqwest-patched/src/async_impl/client.rs
+@@ -407,7 +407,8 @@
+     /// This method fails if a TLS backend cannot be initialized, or the resolver
+     /// cannot load the system configuration.
+     pub fn build(self) -> crate::Result<Client> {
+-        let config = self.config;
++        #[allow(unused_mut)]
++        let mut config = self.config;
+ 
+         if let Some(err) = config.error {
+             return Err(err);
+@@ -689,6 +690,19 @@
+                 TlsBackend::Rustls => {
+                     use crate::tls::{IgnoreHostname, NoVerifier};
+ 
++                    // Android CLI binaries have no JVM/Android Context, so
++                    // rustls-platform-verifier cannot be used. Fall back to
++                    // the bundled Mozilla roots with reqwest's built-in
++                    // webpki verifier instead.
++                    #[cfg(target_os = "android")]
++                    if !config.tls_certs_only && config.root_certs.is_empty() {
++                        config.root_certs.extend(
++                            webpki_root_certs::TLS_SERVER_ROOT_CERTS
++                                .iter()
++                                .filter_map(|der| Certificate::from_der(der).ok()),
++                        );
++                    }
++
+                     // Set TLS versions.
+                     let mut versions = rustls::ALL_VERSIONS.to_vec();
+ 
+@@ -747,7 +761,7 @@
+                                 crate::tls::rustls_store(config.root_certs)?,
+                                 signature_algorithms,
+                             )))
+-                    } else if !config.tls_certs_only {
++                    } else if !config.tls_certs_only && !cfg!(target_os = "android") {
+                         // Check for some misconfigurations and report them.
+                         if !config.crls.is_empty() {
+                             return Err(crate::error::builder(

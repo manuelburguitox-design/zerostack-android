@@ -13,6 +13,9 @@ jobs:
     name: zerostack v1.8.7 (aarch64-linux-android)
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
       - name: Checkout zerostack v1.8.7
         uses: actions/checkout@v4
         with:
@@ -41,6 +44,17 @@ jobs:
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
+
+      - name: Patch reqwest 0.13.5 for Android (bundled Mozilla roots, no JNI verifier)
+        run: |
+          set -euo pipefail
+          mkdir -p zerostack-src/vendor
+          curl -fsSL https://static.crates.io/crates/reqwest/reqwest-0.13.5.crate -o reqwest-0.13.5.crate
+          tar xzf reqwest-0.13.5.crate -C zerostack-src/vendor
+          mv zerostack-src/vendor/reqwest-0.13.5 zerostack-src/vendor/reqwest
+          patch -p1 -d zerostack-src/vendor/reqwest < patches/reqwest-android-tls.patch
+          printf '\n[patch.crates-io]\nreqwest = { path = "vendor/reqwest" }\n' >> zerostack-src/Cargo.toml
+          tail -5 zerostack-src/Cargo.toml
 
       - name: Build zerostack (release, all features)
         working-directory: zerostack-src
