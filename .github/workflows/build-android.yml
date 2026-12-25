@@ -1,0 +1,67 @@
+name: Build zerostack for Android arm64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: zerostack v1.8.7 (aarch64-linux-android)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout zerostack v1.8.7
+        uses: actions/checkout@v4
+        with:
+          repository: gi-dellav/zerostack
+          ref: v1.8.7
+          path: zerostack-src
+
+      - name: Install Rust 1.97.1 + android target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: aarch64-linux-android
+
+      - name: Locate Android NDK (or install it)
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
+          echo "Using NDK: $NDK_DIR"
+          ls "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin" | head -5
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build zerostack (release, all features)
+        working-directory: zerostack-src
+        run: cargo ndk --platform 24 -t arm64-v8a build --release --all-features
+
+      - name: Strip and package
+        run: |
+          set -e
+          cp zerostack-src/target/aarch64-linux-android/release/zerostack zerostack-aarch64-linux-android
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" zerostack-aarch64-linux-android || true
+          ls -lh zerostack-aarch64-linux-android
+          file zerostack-aarch64-linux-android || true
+          tar czf zerostack-aarch64-linux-android.tar.gz zerostack-aarch64-linux-android
+          sha256sum zerostack-aarch64-linux-android.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerostack-aarch64-linux-android
+          path: |
+            zerostack-aarch64-linux-android.tar.gz
+            SHA256SUMS.txt
+          if-no-files-found: error
